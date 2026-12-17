@@ -353,6 +353,79 @@ fn test_txt_to_shp_merge() {
     assert!(merged.starts_with("merged_output_") && merged.ends_with(".shp"));
 }
 
+/// 合成单地块 TXT（指定声明带号与东坐标），用于全合并带号校验回归测试。
+fn write_zone_txt(dir: &std::path::Path, name: &str, declared_zone: &str, easting_base: &str) -> PathBuf {
+    let base: f64 = easting_base.parse().expect("easting base");
+    let content = format!("\
+[属性描述]
+坐标系=2000国家大地坐标系
+几度分带=3
+投影类型=高斯克吕格
+计量单位=米
+带号={declared_zone}
+精度=0.001
+转换参数=,,,,,,
+[地块坐标]
+4,100.5,FID_A,地块甲,面, , , ,@
+J1,1,2582988.976,{:.3}
+J2,1,2582983.339,{:.3}
+J3,1,2582960.000,{:.3}
+J4,1,2582988.976,{:.3}
+", base + 0.971, base + 28.067, base + 7.000, base + 0.971);
+    let path = dir.join(name);
+    std::fs::write(&path, content).expect("写测试 TXT");
+    path
+}
+
+#[test]
+fn test_txt_to_shp_merge_same_zone_multiple_files() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    // 两个文件均声明 37 带；其中一个东坐标前缀为 38（37 带东侧溢出），声明仍权威
+    let txt_a = write_zone_txt(tmp.path(), "a.txt", "37", "37383243");
+    let txt_b = write_zone_txt(tmp.path(), "b.txt", "37", "38383243");
+    let out_dir = tempfile::tempdir().expect("output temp dir");
+    let options = convert::TxtToShpOptions {
+        output_shp: true,
+        output_mode: String::from("merge_all"),
+        filename_field: String::new(),
+        output_dir: out_dir.path().to_string_lossy().to_string(),
+        keep_lujin: false,
+        keep_mingc: false,
+    };
+
+    let result = convert::convert_txt_to_shp(&[txt_a, txt_b], &options, &make_header())
+        .expect("同带号多文件全合并应成功");
+    assert!(result.success, "应成功: {}", result.message);
+    let shp_path = std::fs::read_dir(out_dir.path())
+        .expect("read_dir")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.extension().map(|x| x == "shp").unwrap_or(false))
+        .expect("应生成合并 SHP");
+    let features = shp::read_shp(&shp_path).expect("读取合并 SHP 失败");
+    assert_eq!(features.len(), 2, "两个 TXT 各 1 个地块，合并后应有 2 个要素");
+}
+
+#[test]
+fn test_txt_to_shp_merge_conflicting_zones_still_rejected() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let txt_a = write_zone_txt(tmp.path(), "a.txt", "37", "37383243");
+    let txt_b = write_zone_txt(tmp.path(), "b.txt", "38", "38383243");
+    let out_dir = tempfile::tempdir().expect("output temp dir");
+    let options = convert::TxtToShpOptions {
+        output_shp: true,
+        output_mode: String::from("merge_all"),
+        filename_field: String::new(),
+        output_dir: out_dir.path().to_string_lossy().to_string(),
+        keep_lujin: false,
+        keep_mingc: false,
+    };
+
+    let err = convert::convert_txt_to_shp(&[txt_a, txt_b], &options, &make_header())
+        .expect_err("37/38 混带号合并应被拒绝");
+    assert!(err.contains("带号不一致（37/38）"), "错误信息应列出两个冲突带号，实际: {}", err);
+}
+
 // ─── 测试 1e2: TXT→面 附加属性（LUJIN/MINGC）勾选验证 ───
 
 #[test]

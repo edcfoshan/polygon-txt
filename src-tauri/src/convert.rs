@@ -1318,14 +1318,13 @@ fn txt_to_shp_merge_all(
             ));
         }
     }
-    let distinct: Vec<i32> = zones.iter().filter_map(|z| *z).collect();
-    if distinct.len() > 1 {
-        let mut seen: Vec<i32> = Vec::new();
-        for z in &distinct {
-            if !seen.contains(z) {
-                seen.push(*z);
-            }
+    let mut seen: Vec<i32> = Vec::new();
+    for z in zones.iter().flatten() {
+        if !seen.contains(z) {
+            seen.push(*z);
         }
+    }
+    if seen.len() > 1 {
         return Err(format!(
             "合并失败：各 TXT 带号不一致（{}），无法合并为同一坐标系，请先统一带号",
             seen.iter().map(|z| z.to_string()).collect::<Vec<_>>().join("/")
@@ -1364,7 +1363,7 @@ fn txt_to_shp_merge_all(
         let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
         let filename = format!("merged_output_{}", timestamp);
         // 确定最终带号：提取值优先，否则回退表单值（前面已保证不会两者皆空）
-        let final_zone = distinct.first().map(|z| z.to_string()).unwrap_or_else(|| header_cfg.attr("带号"));
+        let final_zone = seen.first().map(|z| z.to_string()).unwrap_or_else(|| header_cfg.attr("带号"));
         let shp_files = shp::write_shapefile_structured(
             output_dir,
             &filename,

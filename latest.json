@@ -1,7 +1,16 @@
 {
-  "version": "4.7.3",
-  "notes": "### 修复\r\n\r\n- 更新弹窗可查看最近 15 个版本。",
+  "version": "4.8.0",
+  "notes": "### 修复\n\n- TXT 转面全合并不再误报带号不一致。",
   "releases": [
+    {
+      "version": "4.8.0",
+      "date": "2026-12-17",
+      "kind": "修复",
+      "title": "修复",
+      "items": [
+        "TXT 转面全合并不再误报带号不一致。"
+      ]
+    },
     {
       "version": "4.7.3",
       "date": "2026-10-23",
@@ -335,40 +344,27 @@
         "修复部分工具导出的 .prj 参数名为全小写（central_meridian）导致带号/分带/中央经线识别失败的问题",
         "4号动态投影卡片布局紧凑化：动态投影在前、带号前缀在后（小字号），两开关并排一行"
       ]
-    },
-    {
-      "version": "3.1.0",
-      "date": "2026-08-19",
-      "kind": "新增",
-      "title": "新增",
-      "items": [
-        "字段映射高级模式：左侧字段名改为可编辑输入框（自绘候选弹层列出 14 项标准字段，也可自由输入自定义字段名如「权利人」）；手输恰好命中标准字段名（如「图斑面积」）时该行自动恢复占位/平方米/公顷等专属选项",
-        "锁定能力与字段名解耦：「坐标点个数」「图形属性」改名后仍自动统计点数/固定「面」（锁定判定改按映射源，后端点数重算改为哨兵传递，改名后点数列不再恒为 0）",
-        "用户字段方案增删改查：预设下拉动态追加自定义方案——「存为方案」输入名称保存（同名确认覆盖即更新）、下拉选中即载入整套字段清单、选中自定义方案时可删除；方案存于本机，改动任何行后自动回到「自定义」态",
-        "设置面板：主题/色系、显示比例、三区字号缩放（标题栏+弹窗 / 折叠卡内容 / 预览文本）统一收纳进一个「设置」弹窗，标题栏主题按钮简化为一键明暗切换",
-        "赞赏与关于弹窗合并：点「关于」一个弹窗依次展示赞赏码、交流群、功能介绍与更新日志（原独立赞赏弹窗移除）"
-      ]
     }
   ],
   "releases_limit": 15,
-  "pub_date": "2026-10-23T12:42:46.989Z",
+  "pub_date": "2026-12-17T15:40:31.209Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUd3RYL0ovejhtb05KVFZiK2RzOEViRVRnb3k0SE16QUFkWnJ3SGR5c3BtZ3NmY0xxdThVU3ZHS1N4bG41MkROWEtESytibWNVS3hHZWM0cGJNOGJBUVhrVDJOL1FMeGdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkyNzU4NDk0CWZpbGU65p6B5oCdR+eVjOWdgOeCueS6kui9rOW3peWFt180LjcuM194NjQtc2V0dXAuZXhlCmRaT3Q0N2ZmNkhyd3FvR3FZc296a2xCTG1PdUI0cG1HdjE5d20zN3lLVWNBL0lEY1FXbTdIYVZVd2NoUXlVNzhIWEZ1N1puZXZ0RWoxcVZDbjZwTkNBPT0K",
-      "url": "https://gitee.com/cdg_tools/polygon-txt/releases/download/v4.7.3/JisigG_4.7.3_x64-setup.exe",
-      "github_url": "https://github.com/edcfoshan/polygon-txt/releases/download/v4.7.3/JisigG_4.7.3_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUd3RYL0ovejhtb0E5NmtzNXVjZCtRQlYrK3M4N2VMaTJmZTJoMjVLbVNlNFJpbnowN3JjL21lSTN5VlZOSjAwWnVnM0pYM1BJdlk1S29sckx2L0NGUzZNN0swKzg1SmdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTIwOTkzCWZpbGU65p6B5oCdR+eVjOWdgOeCueS6kui9rOW3peWFt180LjguMF94NjQtc2V0dXAuZXhlCjFQYVp2U3R2L3VYS0xvMVJ0dy9naGN5eDc2K05mdFVyNjhuVnBsaVJqbUw5Vi96YVhkdmRobk9PS3hyd2dxS0VjL0RoVEJWZzIyNUNLa1BIWlpqb0FRPT0K",
+      "url": "https://gitee.com/cdg_tools/polygon-txt/releases/download/v4.8.0/JisigG_4.8.0_x64-setup.exe",
+      "github_url": "https://github.com/edcfoshan/polygon-txt/releases/download/v4.8.0/JisigG_4.8.0_x64-setup.exe"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUd3RYL0ovejhtb0V2ZEF6cVV1MWZ1QllEYkJ0dTROUnk5TmsyeVdqRFZ2UFVKVmRHNXNSaC9oTmZmdE92dlN3VUZIcjQvZTgvQ29Sd3EvOUdIeithWWNjVnNUWnVUbUFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkyNzU4NDg4CWZpbGU65p6B5oCdR+eVjOWdgOeCueS6kui9rOW3peWFt180LjcuM19hbWQ2NC5BcHBJbWFnZQpOTSttRThUQXF2bDBTc0lKQ2NMSXY2Qk0zUnlNNmJncVdycEtvQWh0THUvYWdaZVVlZjJxVGVHVDJQRzZwa3kzdFRmdHBZOFltdGZ1S3BPV2FRbkpBQT09Cg==",
-      "url": "https://github.com/edcfoshan/polygon-txt/releases/download/v4.7.3/JisigG_4.7.3_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUd3RYL0ovejhtb0xWaCt1WlU5WU80NE1KZFRvZXdqWFI3RjdVOEVPUVlVZkxJRUJnWnM4N1R1UDR0QWxlOUZuNjVyaWZRU3FmQ3BvYlNzb3NOMksyL1hTTUFMZ1FuNEFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTIwOTg4CWZpbGU65p6B5oCdR+eVjOWdgOeCueS6kui9rOW3peWFt180LjguMF9hbWQ2NC5BcHBJbWFnZQo0QkphZmFwTGF3VllXOXBHVmg1VDhIY3lzKy9GVjBiNFd2enJZbzVSR3kyb3FMVFQ1dTBETlBpNmlGUG14ZnQ0b0NGOUZBRDlXQUlheEg1NWp1cnRCZz09Cg==",
+      "url": "https://github.com/edcfoshan/polygon-txt/releases/download/v4.8.0/JisigG_4.8.0_amd64.AppImage"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUd3RYL0ovejhtb09oMUNMQklGYTgwN2UwV0VVeEQ0T2lYN1lYSE1oS3dPMVlWRDFMUzlsQW92amtTWUFjU2Y3WnNOOWRwU21ZZndCOHErVFpvSjNiVXJnd293dTZnZmd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkyNzU4ODk1CWZpbGU65p6B5oCdR+eVjOWdgOeCueS6kui9rOW3peWFty5hcHAudGFyLmd6Ci9objNIVGNhYjkxQ1MyNGxYRjh3MHdKZDQxa3A1NEwzSEFIdTdMRTRYamdkSFJiOENPWEZYQksxdW5meU9GVDFvOHBrSHdYYkVnMWUrNU1uQmNWakJBPT0K",
-      "url": "https://github.com/edcfoshan/polygon-txt/releases/download/v4.7.3/JisigG_4.7.3_x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUd3RYL0ovejhtb0hXQVR1MXZ0Nll2WTV6VFVDK2JoZGYwUDJvOG1wZ3RpSW1WZHBQVG1wL3UxdHJkSERUVTdlQXhFOGJPRmFudlN5N09vZ3ZITVViNmZwNG5IWThCeEFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTIxNDQzCWZpbGU65p6B5oCdR+eVjOWdgOeCueS6kui9rOW3peWFty5hcHAudGFyLmd6CkpmUHJqZkQ3c3llb3FsYWsrN21RdEtseThMRlM1NlBQb3oxNnhJM01SN1FoNDFXOXRMWkdjYXVpNWRIcjdRZ1JtMnl3TlY4UWkwVURQZDREd1VBSkNBPT0K",
+      "url": "https://github.com/edcfoshan/polygon-txt/releases/download/v4.8.0/JisigG_4.8.0_x64.app.tar.gz"
     },
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUd3RYL0ovejhtb0JaL1lUT0NTOXd5d0NiWUdnUFpjZmRjM3lMdjBwUU9DckZsK3YwbmhsNkVJVkgraitDN0MxZVIzb1lmSlR6TTVDanY5MmxFb1hPQllud05WV2x1U3dZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkyNzU4NTEwCWZpbGU65p6B5oCdR+eVjOWdgOeCueS6kui9rOW3peWFty5hcHAudGFyLmd6CmpybjEvMWtkcVpmdXY2QXBUNFVuNHQrNVFBaUpPdVRZeFpqcU1nb0NIR2IvOCtyaXJ2QlU4MzBKQlhPSHJCSkppdXU3RFBhMExISzRYZnlVV0hrWUFBPT0K",
-      "url": "https://github.com/edcfoshan/polygon-txt/releases/download/v4.7.3/JisigG_4.7.3_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUd3RYL0ovejhtb0MwcnZrSXdVazBCVnp2alFFZDM1ajdaNTFJRmpIcEFySmxZc2VYWnBoQ1dvOEVqWEZvNmpaTHd1UmZEWklUY0U1UUczL2s0NE9zMk41TXJyLzY0Und3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTIxOTM0CWZpbGU65p6B5oCdR+eVjOWdgOeCueS6kui9rOW3peWFty5hcHAudGFyLmd6CjZFbWFxSFZNUmhwTDVqWVRPT3R0bnQ2THpjekxnSVkxV1h3ZkV5c3NlTXErMlBlMzZmN05pbi90QWNPTnNRZXdRZElvZERFK0NqRk8rbCt1elJmVUJRPT0K",
+      "url": "https://github.com/edcfoshan/polygon-txt/releases/download/v4.8.0/JisigG_4.8.0_aarch64.app.tar.gz"
     }
   }
 }

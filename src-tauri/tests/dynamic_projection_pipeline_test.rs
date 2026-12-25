@@ -285,6 +285,69 @@ fn dynamic_proj_mode_h_src_zone_inferred_from_coords() {
 }
 
 #[test]
+fn gdb_native_keep_preserves_zone37_easting_that_starts_with_38() {
+    // ZSDK 声明 3°带 37 带（CM111），东侧点的带号前缀数值可到 38,0xx,xxx，仍是 37 带坐标。
+    let mut source = make_test_source(vec![(2_621_870.9842, 38_043_866.5746)]);
+    source.source_zone = Some(37);
+    source.source_band = Some(3);
+    let mut sources = vec![source];
+    let header = header_with_test_attrs(vec![
+        ("坐标系", "2000国家大地坐标系"),
+        ("几度分带", "3"),
+        ("带号", "37"),
+    ]);
+    let options = ShpToTxtOptions {
+        proj_mode: "keep".to_string(),
+        proj_zone: Some(37),
+        proj_no_prefix: false,
+        ..shp_opts_test_default()
+    };
+    let new_header = apply_dynamic_projection_to_sources(&mut sources, &header, &options).unwrap();
+    let (y, x) = sources[0].plots[0].plot.coords[0];
+    assert_eq!((y, x), (2_621_870.9842, 38_043_866.5746), "原生坐标不应被投影或改成经纬度");
+    assert_eq!(new_header.attr("带号"), "37");
+}
+
+#[test]
+fn gdb_reband_zone37_prefix38_to_zone39_matches_proj() {
+    // 独立参考值由 pyproj 3.7.2 / PROJ 计算：原坐标按声明的 37 带反算，
+    // 再投影到 CGCS2000 3°带 39 带（CM117，东坐标含 39 带前缀）。
+    let mut source = make_test_source(vec![(2_621_870.9842, 38_043_866.5746)]);
+    source.source_zone = Some(37);
+    source.source_band = Some(3);
+    let mut sources = vec![source];
+    let header = header_with_test_attrs(vec![
+        ("坐标系", "2000国家大地坐标系"),
+        ("形式", "投影（米）"),
+        ("几度分带", "3"),
+        ("带号", "37"),
+        ("投影类型", "高斯克吕格"),
+        ("计量单位", "米"),
+    ]);
+    let options = ShpToTxtOptions {
+        proj_mode: "H".to_string(),
+        proj_zone: Some(39),
+        ..shp_opts_test_default()
+    };
+    let new_header = apply_dynamic_projection_to_sources(&mut sources, &header, &options).unwrap();
+    let (y, x) = sources[0].plots[0].plot.coords[0];
+
+    assert!((x - 39_430_978.799_532).abs() < 0.05, "东坐标与 PROJ 不符: {:.6}", x);
+    assert!((y - 2_611_895.941_783).abs() < 0.05, "北坐标与 PROJ 不符: {:.6}", y);
+    assert_eq!(new_header.attr("带号"), "39");
+    assert_eq!(new_header.attr("几度分带"), "3°带");
+    assert_eq!(new_header.attr("投影类型"), "高斯克吕格");
+    assert_eq!(new_header.attr("计量单位"), "米");
+
+    // 从目标 39 带反算回原 37 带，确认换带前后是同一地面点。
+    let (lon, lat) = gauss_kruger_inverse(x, y, 117.0, Ellipsoid::CGCS2000);
+    let (e37, n37) = gauss_kruger_forward(lon, lat, 111.0, Ellipsoid::CGCS2000);
+    let e37 = e37 + 37_000_000.0;
+    assert!((e37 - 38_043_866.5746).abs() < 0.05, "37 带东坐标回算不一致: {:.6}", e37);
+    assert!((n37 - 2_621_870.9842).abs() < 0.05, "37 带北坐标回算不一致: {:.6}", n37);
+}
+
+#[test]
 fn dynamic_proj_mode_h_reband_3deg_36_to_35_wgs84() {
     // city.shp 场景：WGS84 3°带 36→35（用户报告换带失败）
     let (x36_np, y) = gauss_kruger_forward(107.5, 40.7, 108.0, Ellipsoid::WGS84);
@@ -338,4 +401,3 @@ fn diag_39_to_34_actual() {
     let (lon_b, lat_b) = gauss_kruger_inverse(x_out - 34_000_000.0, y_out, 102.0, Ellipsoid::CGCS2000);
     eprintln!("39→34 反算: lon={}, lat={}", lon_b, lat_b);
 }
-

@@ -87,6 +87,19 @@ let sourcePath = null;
 let gdbLayers = [];
 let selectedLayers = [];
 
+/// 清空动态投影选择，回到原样输出坐标的状态；不触碰当前数据和界面。
+function clearProjectionState() {
+  projMode = "keep";
+  projZone = null;
+  window._projFormValue = null;
+}
+
+/// 新数据导入：先按自带坐标系转换，用户需要时再显式应用动态投影。
+function resetProjectionForNewData() {
+  clearProjectionState();
+  window._projNoPrefix = true;
+}
+
 // 字段槽 → 源数据候选列名表：fn=地块名 / fi=编号 / fa=面积 / fu=用途 / fm=图幅号 / fd=地类编码。
 // 测绘数据列名各地不统一，每个槽位列出可能的源列名按优先级匹配。
 const FIELD_MATCH_RULES = {
@@ -387,6 +400,7 @@ const importGdb = async function () {
     gdbLayers = result.layers || [];
     selectedLayers = [];        // 弹窗内默认不选；确认时才提交
     window._gdbName = result.name;
+    resetProjectionForNewData();
     autoMatchFields(result.field_names);
     if (result.zone) autoFillHeader({ z: result.zone });
     // 合并 extent 信息
@@ -396,6 +410,7 @@ const importGdb = async function () {
     if (result.xmax != null) crsWithExtent.xmax = result.xmax;
     if (result.ymax != null) crsWithExtent.ymax = result.ymax;
     syncOgGate(crsWithExtent);
+    updateProjButton();
     window._gdbImportResult = result; // 供确认图层后取「勾选第一个图层」的权威 CRS
     autoSetOutputDirS(result.path);
     toast(`已读取 GDB: ${result.name}（${result.layers.length} 个面状要素类），请在弹窗中勾选`);
@@ -444,6 +459,7 @@ const confirmGdbSelect = function () {
   fillFilenameFieldOptions(selectedLayers.flatMap((ln) => gdbLayers.find((l) => l.name === ln)?.field_names || []));
   // 表头 CRS 行按「用户勾选的第一个图层」自动填写（导入的第一个 = 勾选的第一个）
   const firstSelLayer = gdbLayers.find((l) => l.name === selectedLayers[0]);
+  resetProjectionForNewData();
   headerManual = {}; // 新数据导入：CRS 相关行以数据为准覆盖旧值
   if (firstSelLayer?.crs_info && Object.keys(firstSelLayer.crs_info).length) {
     autoFillHeader(firstSelLayer.crs_info);
@@ -586,6 +602,7 @@ function clearGdbImport() {
   selectedLayers = [];
   gdbTempSelected = [];
   window._gdbName = "";
+  resetProjectionForNewData();
   syncOgGate(null);
   renderFileList();   // 复用现有函数清空 #fl
   updateProjButton();
@@ -616,6 +633,7 @@ const removeFile = function (i) {
   loadedFiles.splice(i, 1);
   renderFileList();
   if (!loadedFiles.length) {
+    resetProjectionForNewData();
     syncOgGate(null);
     updateProjButton();
     const fl = $("fl"); if (fl) fl.innerHTML = ""; updatePreview(); return;
@@ -670,7 +688,7 @@ function updateProjButton() {
   // 识别状态行 + 带号前缀开关跟随本按钮的所有调用点（导入/应用/重置/初始化）刷新
   renderProjCrsStatus();
   refreshProjPrefixToggle();
-  const ok = loadedFiles.length === 1;
+  const ok = singleSourceLoaded();
   toggle.disabled = !ok;
   label.disabled = !ok;
   const on = (projMode !== 'keep' && ok);
@@ -851,6 +869,12 @@ function inferProjMode(inputIsDegree, inputBand, targetVal, srcZone, dstZone) {
 /// 根据导入数据的经纬度范围，智能推荐最佳分带/带号/中央经线
 function buildRecommendText(info) {
   if (!info) return '导入数据后可显示坐标范围建议';
+  const srcZone = parseInt(info.z, 10);
+  if (info.u !== '度' && srcZone > 0 && (info.b === '3' || info.b === '6')) {
+    const c = CRS_SHORT[info.c] || info.c || '当前坐标系';
+    const cm = info.b === '6' ? srcZone * 6 - 3 : srcZone * 3;
+    return `当前投影：${c} · ${info.b === '6' ? '6°带' : '3°带'} · 带号${srcZone} · CM${cm}°\n需要换带时，在下方选择目标分带并填写目标带号。`;
+  }
   let lonMin, lonMax;
   if (info.u === '度') {
     // 地理数据：直接用 xmin/xmax 作为经纬度范围
@@ -886,6 +910,12 @@ function buildRecommendText(info) {
 /// 简化：根据 info + band 返回推荐 zone/cm
 function computeRecommendedZone(info, band) {
   if (!info) return { zone: null, cm: null };
+  // 投影源声明了带号且目标分带相同：默认沿用源带号，不用可能跨带的范围反推。
+  const srcBand = parseInt(info.b, 10);
+  const srcZone = parseInt(info.z, 10);
+  if (info.u !== '度' && srcBand === band && srcZone > 0) {
+    return { zone: srcZone, cm: band === 6 ? srcZone * 6 - 3 : srcZone * 3 };
+  }
   let midLon;
   if (info.u === '度' && info.xmin != null) {
     midLon = (info.xmin + info.xmax) / 2;
@@ -1120,9 +1150,7 @@ const applyProjMode = function () {
 };
 
 const resetProjMode = function () {
-  projMode = 'keep';
-  projZone = null;
-  window._projFormValue = null;
+  clearProjectionState();
   // 恢复属性表到导入态（currentCrsInfo）
   if (currentCrsInfo) {
     const rows = collectAttrRows();
@@ -1180,6 +1208,7 @@ function fillFilenameFieldOptions(names) {
 
 function processImport() {
   if (!loadedFiles.length) return;
+  resetProjectionForNewData();
   const first = loadedFiles[0];
   autoMatchFields(first.field_names || []);
   fillFilenameFieldOptions(loadedFiles.flatMap((f) => f.field_names || []));
@@ -1706,7 +1735,7 @@ function renderTxtParseLog() {
     : "等待导入 TXT 文件…";
 }
 
-const clearAllFiles = function () { loadedFiles = []; sourceType = null; sourcePath = null; gdbLayers = []; selectedLayers = []; gdbTempSelected = []; window._gdbName = ""; syncMergeOutputOption(); syncOgGate(null); const fl = $("fl"); if (fl) fl.innerHTML = ""; const out = $("out_dir_s"); if (out) out.value = ""; updateProjButton(); QB.clearRows(); try { localStorage.removeItem("tg_flt2"); } catch (e) {} TV.reset(); MV.reset(); toast("已清空", "ok"); };
+const clearAllFiles = function () { loadedFiles = []; sourceType = null; sourcePath = null; gdbLayers = []; selectedLayers = []; gdbTempSelected = []; window._gdbName = ""; resetProjectionForNewData(); syncMergeOutputOption(); syncOgGate(null); const fl = $("fl"); if (fl) fl.innerHTML = ""; const out = $("out_dir_s"); if (out) out.value = ""; updateProjButton(); QB.clearRows(); try { localStorage.removeItem("tg_flt2"); } catch (e) {} TV.reset(); MV.reset(); toast("已清空", "ok"); };
 const clearAllFilesTxt = function () { txtFiles = []; const fl = $("flT"); if (fl) fl.innerHTML = ""; const pv = $("pvT"); if (pv) pv.textContent = "等待导入 TXT 文件…"; const out = $("out_dir"); if (out) out.value = ""; toast("已清空", "ok"); };
 
 // ═══ Preview ═══

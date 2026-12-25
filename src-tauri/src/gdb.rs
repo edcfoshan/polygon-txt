@@ -46,33 +46,48 @@ pub struct GdbFileInfo {
     pub srs_wkt: Option<String>,
 }
 
+/// 读取 .gdbtable 的 40B 文件头和字段区。
+/// 字段区在文件中的位置由 field_desc_offset 指定，大图层可远超文件前 64KB，
+/// 必须按偏移定位读取，不能固定截取文件头。
+fn read_table_header_and_fields(
+    table_path: &Path,
+) -> Option<(fgdb::TableHeader, fgdb::FieldSection)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(table_path).ok()?;
+    let mut header_buf = [0u8; 40];
+    f.read_exact(&mut header_buf).ok()?;
+    let header =
+        fgdb::table::parse_table_header(&mut fgdb::bytes::LeReader::new(&header_buf)).ok()?;
+    let offset = usize::try_from(header.field_desc_offset).ok()?;
+    let file_len = usize::try_from(f.metadata().ok()?.len()).ok()?;
+    let available = file_len.checked_sub(offset)?;
+    if available < 4 {
+        return None;
+    }
+    f.seek(SeekFrom::Start(header.field_desc_offset)).ok()?;
+    let mut size_buf = [0u8; 4];
+    f.read_exact(&mut size_buf).ok()?;
+    let section_size = usize::try_from(i32::from_le_bytes(size_buf)).ok()?;
+    let total = 4usize.checked_add(section_size)?;
+    if total > available {
+        return None;
+    }
+    f.seek(SeekFrom::Start(header.field_desc_offset)).ok()?;
+    let mut buf = vec![0u8; total];
+    f.read_exact(&mut buf).ok()?;
+    let fs = fgdb::table::parse_field_section(&mut fgdb::bytes::LeReader::new(&buf)).ok()?;
+    Some((header, fs))
+}
+
 /// 读取图层 .gdbtable 头部字段区：坐标系 WKT + 字段别名 + OID 字段名。
-/// Layer::schema() 返回的 FieldDef 不携带 srs_wkt，需走底层字段区解析；只读文件头 64KB。
+/// Layer::schema() 返回的 FieldDef 不携带 srs_wkt，需走底层字段区解析。
 fn read_table_schema_meta(
     gdb_dir: &Path,
     info: &fgdb::LayerInfo,
 ) -> (Option<String>, Vec<(String, String)>, Option<String>) {
-    use std::io::Read;
     let none: (Option<String>, Vec<(String, String)>, Option<String>) = (None, Vec::new(), None);
-    let mut f = match std::fs::File::open(info.table_path(gdb_dir)) {
-        Ok(f) => f,
-        Err(_) => return none,
-    };
-    let mut head = vec![0u8; 64 * 1024];
-    let n = f.read(&mut head).unwrap_or(0);
-    head.truncate(n);
-    let mut r = fgdb::bytes::LeReader::new(&head);
-    let hdr = match fgdb::table::parse_table_header(&mut r) {
-        Ok(h) => h,
-        Err(_) => return none,
-    };
-    // 定位失败按本函数既有约定返回 none（同一段的 parse_table_header/parse_field_section 同样处理）
-    if r.seek(hdr.field_desc_offset as usize).is_err() {
+    let Some((_, fs)) = read_table_header_and_fields(&info.table_path(gdb_dir)) else {
         return none;
-    }
-    let fs = match fgdb::table::parse_field_section(&mut r) {
-        Ok(fs) => fs,
-        Err(_) => return none,
     };
     let aliases = field_aliases_of(&fs.fields);
     let oid_name = fs
@@ -198,33 +213,21 @@ fn read_layer_catalog_head(dir: &Path, e: &LayerEntry) -> GdbCatalogLayer {
     let mut field_aliases = Vec::new();
     let mut extent_xy = None;
     let mut srs_wkt = None;
-    // 只读文件头 64KB（字段区紧跟 40 字节头之后）
-    let mut head = vec![0u8; 64 * 1024];
-    if let Ok(mut f) = std::fs::File::open(e.table_path(dir)) {
-        use std::io::Read;
-        let n = f.read(&mut head).unwrap_or(0);
-        head.truncate(n);
-        let mut r = fgdb::bytes::LeReader::new(&head);
-        if let Ok(hdr) = fgdb::table::parse_table_header(&mut r) {
-            num_features = hdr.valid_record_count;
-            if r.seek(hdr.field_desc_offset as usize).is_ok() {
-                if let Ok(fs) = fgdb::table::parse_field_section(&mut r) {
-                    field_names = fs.fields.iter().map(|f| f.name.clone()).collect();
-                    field_aliases = field_aliases_of(&fs.fields);
-                    srs_wkt = schema_srs_wkt(&fs.fields);
-                    geometry_type = match fs.flags.geometry_type_code() {
-                        1 => "Point".into(),
-                        2 => "MultiPoint".into(),
-                        3 => "Polyline".into(),
-                        4 | 5 => "Polygon".into(),
-                        9 => "MultiPatch".into(),
-                        _ => String::new(),
-                    };
-                    if let Some(gf) = fs.fields.iter().find_map(|f| f.geometry.as_ref()) {
-                        extent_xy = Some(gf.extent_xy);
-                    }
-                }
-            }
+    if let Some((hdr, fs)) = read_table_header_and_fields(&e.table_path(dir)) {
+        num_features = hdr.valid_record_count;
+        field_names = fs.fields.iter().map(|f| f.name.clone()).collect();
+        field_aliases = field_aliases_of(&fs.fields);
+        srs_wkt = schema_srs_wkt(&fs.fields);
+        geometry_type = match fs.flags.geometry_type_code() {
+            1 => "Point".into(),
+            2 => "MultiPoint".into(),
+            3 => "Polyline".into(),
+            4 | 5 => "Polygon".into(),
+            9 => "MultiPatch".into(),
+            _ => String::new(),
+        };
+        if let Some(gf) = fs.fields.iter().find_map(|f| f.geometry.as_ref()) {
+            extent_xy = Some(gf.extent_xy);
         }
     }
     GdbCatalogLayer {
@@ -2129,4 +2132,46 @@ pub fn write_gdb_output(
         .map_err(|e| format!("写 gdb marker 失败: {}", e))?;
 
     Ok(vec![gdb_path.to_string_lossy().to_string()])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 字段区偏移超过 64KB 时，目录读取仍应识别几何类型与字段（大图层曾被误判为非面状）。
+    #[test]
+    fn catalog_reads_field_section_beyond_64k() {
+        let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../test_arcpy/test.gdb/a0000000b.gdbtable");
+        let original = std::fs::read(&src).expect("读取入库 GDB fixture 失败");
+        let (header, fields) = read_table_header_and_fields(&src).expect("解析原字段区失败");
+        let old_offset = header.field_desc_offset as usize;
+        assert!(old_offset < 64 * 1024);
+        let section = &original[old_offset..];
+
+        let offset = 70_000usize;
+        let mut relocated = vec![0u8; offset + section.len()];
+        relocated[..40].copy_from_slice(&original[..40]);
+        relocated[offset..].copy_from_slice(section);
+        let new_len = relocated.len() as i64;
+        relocated[24..32].copy_from_slice(&new_len.to_le_bytes());
+        relocated[32..40].copy_from_slice(&(offset as i64).to_le_bytes());
+
+        let dir = tempfile::tempdir().expect("创建临时目录失败");
+        let filename = "a0000000b.gdbtable";
+        std::fs::write(dir.path().join(filename), &relocated).expect("写入临时表失败");
+        let entry = LayerEntry {
+            name: "relocated_polygon".into(),
+            fid: 1,
+            physical_filename: filename.into(),
+        };
+        let layer = read_layer_catalog_head(dir.path(), &entry);
+
+        assert_eq!(layer.geometry_type, "Polygon");
+        assert_eq!(layer.num_features, header.valid_record_count);
+        let expected_names: Vec<String> = fields.fields.iter().map(|f| f.name.clone()).collect();
+        assert_eq!(layer.field_names, expected_names);
+        assert!(layer.srs_wkt.is_some());
+        assert!(layer.extent_xy.is_some());
+    }
 }

@@ -37,34 +37,31 @@ pub fn read_shp(path: &Path) -> Result<Vec<ShpFeature>, String> {
     let mut features = Vec::new();
     for result in reader.iter_shapes() {
         let shape = result.map_err(|e| format!("读取 SHP 图形: {}", e))?;
-        match shape {
-            shapefile::Shape::Polygon(poly) => {
-                if let Some(f) = polygon_rings_to_feature(poly.rings(), |p| (p.x, p.y)) {
-                    features.push(f);
-                }
-            }
-            shapefile::Shape::PolygonZ(polyz) => {
-                if let Some(f) = polygon_rings_to_feature(polyz.rings(), |p| (p.x, p.y)) {
-                    features.push(f);
-                }
-            }
+        // 每条 SHP 记录都必须占一个槽位：属性按记录下标与 DBF 行一一对应，
+        // Null/空几何/不支持类型不能跳过，否则后续要素属性整体错位。
+        let feature = match shape {
+            shapefile::Shape::Polygon(poly) => polygon_rings_to_feature(poly.rings(), |p| (p.x, p.y)),
+            shapefile::Shape::PolygonZ(polyz) => polygon_rings_to_feature(polyz.rings(), |p| (p.x, p.y)),
             shapefile::Shape::Polyline(pl) => {
+                let mut parts = Vec::new();
+                let mut points = Vec::new();
                 for part in pl.parts() {
                     let pts: Vec<(f64, f64)> = part.iter().map(|p| (p.x, p.y)).collect();
-                    if !pts.is_empty() {
-                        let surface = SurfaceGeometry {
-                            parts: vec![PolygonPart {
-                                exterior: pts.clone(),
-                                holes: Vec::new(),
-                            }],
-                        };
-                        features.push(ShpFeature { points: pts, surface });
+                    if pts.is_empty() {
+                        continue;
                     }
+                    points.extend(pts.iter().copied());
+                    parts.push(PolygonPart { exterior: pts, holes: Vec::new() });
+                }
+                if parts.is_empty() {
+                    None
+                } else {
+                    Some(ShpFeature { points, surface: SurfaceGeometry { parts } })
                 }
             }
             shapefile::Shape::Point(p) => {
                 let pts = vec![(p.x, p.y)];
-                features.push(ShpFeature {
+                Some(ShpFeature {
                     points: pts.clone(),
                     surface: SurfaceGeometry {
                         parts: vec![PolygonPart {
@@ -72,10 +69,11 @@ pub fn read_shp(path: &Path) -> Result<Vec<ShpFeature>, String> {
                             holes: Vec::new(),
                         }],
                     },
-                });
+                })
             }
-            _ => {}
-        }
+            _ => None,
+        };
+        features.push(feature.unwrap_or(ShpFeature { points: Vec::new(), surface: SurfaceGeometry::default() }));
     }
     Ok(features)
 }
@@ -589,15 +587,22 @@ pub fn extent_of(features: &[ShpFeature]) -> (Option<f64>, Option<f64>, Option<f
 
 /// 写 .prj 文件
 pub fn write_prj(path: &Path, crs: &str, band: &str, zone: &str) -> Result<(), String> {
+    write_prj_mode(path, crs, band, zone, false)
+}
+
+/// `natural = true`：坐标为不带带号前缀的自然东坐标，False_Easting 只写 500000，
+/// 与几何保持一致（否则 ArcGIS/QGIS 会整体偏移 zone×1e6）。
+pub fn write_prj_mode(path: &Path, crs: &str, band: &str, zone: &str, natural: bool) -> Result<(), String> {
     let zval: f64 = zone.parse().unwrap_or(38.0);
     let band_val: f64 = band.parse().unwrap_or(3.0);
 
+    let false_easting = if natural { 500_000.0 } else { zval * 1_000_000.0 + 500_000.0 };
     let (central_meridian, false_easting) = if (band_val - 3.0).abs() < 0.1 {
         // 3-degree Gauss-Kruger
-        (zval * 3.0, zval * 1_000_000.0 + 500_000.0)
+        (zval * 3.0, false_easting)
     } else {
         // 6-degree Gauss-Kruger
-        (zval * 6.0 - 3.0, zval * 1_000_000.0 + 500_000.0)
+        (zval * 6.0 - 3.0, false_easting)
     };
 
     let (geogcs_name, datum_name, spheroid_name, semi_major, inv_flattening) =
@@ -740,7 +745,12 @@ pub fn write_shapefile_structured(
 
     // 3. Write .prj
     let prj_path = output_dir.join(format!("{}.prj", stem));
-    write_prj(&prj_path, crs, band, zone)?;
+    let natural = geometries
+        .iter()
+        .flat_map(|g| g.parts.iter())
+        .flat_map(|p| p.exterior.iter())
+        .all(|(x, _)| x.abs() < 2_000_000.0);
+    write_prj_mode(&prj_path, crs, band, zone, natural)?;
     shp_paths.push(prj_path.to_string_lossy().to_string());
 
     // 4. Write .cpg (UTF-8，与 ArcPy 官方输出一致，ArcMap 10.x 兼容)
@@ -812,6 +822,19 @@ fn write_dbf_manual(
     if attributes.iter().any(|a| a.contains_key("MINGC")) {
         field_defs.push(("MINGC".to_string(), b'C', 100, 0));
     }
+    // C 字段按实际最大字节长度扩宽（DBF 上限 254），避免截断 UTF-8 多字节字符
+    for (name, ftype, len, _) in field_defs.iter_mut() {
+        if *ftype == b'C' {
+            let need = attributes
+                .iter()
+                .filter_map(|a| a.get(name.as_str()))
+                .map(|v| v.as_bytes().len())
+                .max()
+                .unwrap_or(0)
+                .min(254);
+            *len = (*len).max(need as u8);
+        }
+    }
 
     let num_fields = field_defs.len();
     let header_len: u16 = 32 + (num_fields as u16 * 32) + 1;
@@ -850,11 +873,19 @@ fn write_dbf_manual(
     for attr in attributes {
         buf.push(0x20);
         // 按 field_defs 顺序取值（缺失 key 视为空串）；字段值直接写 UTF-8 字节
-        for (field_name, _, len, _) in &field_defs {
+        for (field_name, ftype, len, _) in &field_defs {
             let val = attr.get(field_name.as_str()).map(|s| s.as_str()).unwrap_or("");
+            if *ftype == b'N' && !val.is_empty() && (val.len() > *len as usize || val.parse::<f64>().is_err()) {
+                return Err(format!("字段 {} 数值超宽或非法: {}", field_name, val));
+            }
             let vb = val.as_bytes();
+            // 超过 254 字节时退到字符边界，绝不把多字节字符切成半截
+            let mut end = vb.len().min(*len as usize);
+            while end > 0 && !val.is_char_boundary(end) {
+                end -= 1;
+            }
             for j in 0..*len as usize {
-                buf.push(if j < vb.len() { vb[j] } else { b' ' });
+                buf.push(if j < end { vb[j] } else { b' ' });
             }
         }
     }

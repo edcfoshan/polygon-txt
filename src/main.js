@@ -399,6 +399,9 @@ const importGdb = async function () {
     loadedFiles = [];           // SHP/GDB 互斥：导入 GDB 清空 SHP 列表
     gdbLayers = result.layers || [];
     selectedLayers = [];        // 弹窗内默认不选；确认时才提交
+    resetFilterOnImport();
+    TV.reset();
+    MV.reset();
     window._gdbName = result.name;
     resetProjectionForNewData();
     autoMatchFields(result.field_names);
@@ -516,7 +519,8 @@ function renderGdbSelectList() {
   const rows = gdbLayers.map((layer) => {
     const checked = gdbTempSelected.includes(layer.name) ? "checked" : "";
     const gtype = layer.geometry_type || "?";
-    return `<label class="ck" style="padding:5px 8px;border-bottom:1px solid var(--brd);font-size:11px"><input type="checkbox" data-layer="${layer.name}" ${checked}><span style="flex:1">${layer.name}</span><span style="width:60px;text-align:center;color:var(--tx3);font-size:10px">${gtype}</span><span style="width:55px;text-align:right;color:var(--tx3);font-size:10px">${layer.num_features}</span></label>`;
+    const lname = escAttr(layer.name);
+    return `<label class="ck" style="padding:5px 8px;border-bottom:1px solid var(--brd);font-size:11px"><input type="checkbox" data-layer="${lname}" ${checked}><span style="flex:1">${lname}</span><span style="width:60px;text-align:center;color:var(--tx3);font-size:10px">${escAttr(gtype)}</span><span style="width:55px;text-align:right;color:var(--tx3);font-size:10px">${layer.num_features}</span></label>`;
   }).join("");
 
   list.innerHTML = `<div class="gdb-sel-tbl">${header}${toolbar}${rows}</div>`;
@@ -563,10 +567,10 @@ function renderLeftGdbSummary() {
   if (sourceType !== "gdb" || !gdbLayers.length) { fl.innerHTML = ""; return; }
   const total = gdbLayers.length;
   const sel = selectedLayers.length;
-  const name = window._gdbName || "GDB";
+  const name = escAttr(window._gdbName || "GDB");
   const cntText = sel === 0 ? "待选择" : `选中 ${sel}/${total}`;
   // 单图层显示 库名.gdb\图层名（用户能看到具体导入了哪层）；多图层维持库名+计数
-  const dispName = sel === 1 ? `${name}.gdb\\` + selectedLayers[0] : `${name}.gdb`;
+  const dispName = sel === 1 ? `${name}.gdb\\` + escAttr(selectedLayers[0]) : `${name}.gdb`;
   fl.innerHTML = `<div class="gitem${sel === 0 ? " gitem-pending" : ""}" id="gdbSumRow" role="button" tabindex="0" title="点击选择要素类" aria-label="选择要素类：${dispName}">`
     + `<span class="gicon" aria-hidden="true">${ICON_LAYERS}</span>`
     + `<span class="gname" title="${dispName}">${dispName}</span>`
@@ -605,6 +609,9 @@ function clearGdbImport() {
   resetProjectionForNewData();
   syncOgGate(null);
   renderFileList();   // 复用现有函数清空 #fl
+  resetFilterOnImport();
+  TV.reset();
+  MV.reset();
   updateProjButton();
   updatePreview();
   toast("已移除 GDB 导入", "ok");
@@ -624,7 +631,7 @@ function renderFileList() {
   syncMergeOutputOption();
   const fl = $("fl");
   if (!fl) return;
-  fl.innerHTML = loadedFiles.map((g, i) => `<div class="fitem"><span class="fn">${ICON_LAYERS} ${g.name}.shp</span><span class="fs">${g.num_features}个</span><button class="fitem-close" data-remove-file="${i}" title="移除" aria-label="移除该文件">${ICON_X}</button></div>`).join("");
+  fl.innerHTML = loadedFiles.map((g, i) => `<div class="fitem"><span class="fn">${ICON_LAYERS} ${escAttr(g.name)}.shp</span><span class="fs">${g.num_features}个</span><button class="fitem-close" data-remove-file="${i}" title="移除" aria-label="移除该文件">${ICON_X}</button></div>`).join("");
   const tag = $("impTag");
   if (tag) tag.textContent = loadedFiles.length ? `${loadedFiles.length} 个文件` : "未导入";
 }
@@ -632,10 +639,13 @@ function renderFileList() {
 const removeFile = function (i) {
   loadedFiles.splice(i, 1);
   renderFileList();
+  resetFilterOnImport();
   if (!loadedFiles.length) {
     resetProjectionForNewData();
     syncOgGate(null);
     updateProjButton();
+    TV.reset();
+    MV.reset();
     const fl = $("fl"); if (fl) fl.innerHTML = ""; updatePreview(); return;
   }
   if (loadedFiles.length === 1) syncOgGate(loadedFiles[0].crs_info || null);
@@ -997,7 +1007,7 @@ function renderProjModal(info) {
   }
 
   /// CM → 带号，立即规整（CM 跳到最近标称值，带号同步）
-  function syncZoneFromCM() {
+  function syncZoneFromCM(normalize = false) {
     const band = curBand();
     const min = band === 6 ? 13 : 24;
     const max = band === 6 ? 23 : 45;
@@ -1007,7 +1017,7 @@ function renderProjModal(info) {
       let zone = band === 6 ? Math.round((cm + 3) / 6) : Math.round(cm / 3);
       zone = Math.max(min, Math.min(max, zone));
       zi.value = zone > 0 ? zone : '';
-      if (cmInput && zone > 0) cmInput.value = band === 6 ? zone * 6 - 3 : zone * 3;
+      if (normalize && cmInput && zone > 0) cmInput.value = band === 6 ? zone * 6 - 3 : zone * 3;
     } else {
       zi.value = '';
     }
@@ -1062,7 +1072,11 @@ function renderProjModal(info) {
   if (sel && !sel._projBound) { sel.addEventListener('change', refreshForm); sel._projBound = true; }
   if (zi && !zi._projBound) { zi.addEventListener('input', syncCMFromZone); zi._projBound = true; }
   if (zi && !zi._clampBound) { zi.addEventListener('change', clampZone); zi._clampBound = true; }
-  if (cmInput && !cmInput._projBound) { cmInput.addEventListener('input', syncZoneFromCM); cmInput._projBound = true; }
+  if (cmInput && !cmInput._projBound) {
+    cmInput.addEventListener('input', () => syncZoneFromCM(false));
+    cmInput.addEventListener('change', () => syncZoneFromCM(true));
+    cmInput._projBound = true;
+  }
 }
 
 const openProjModal = function () {
@@ -1177,7 +1191,7 @@ function syncOgGate(crsInfo) {
   const og = $("og");
   const oz = $("oz");
   if (!og) return;
-  const isDegree = currentCrsInfo?.u === "度";
+  const isDegree = isDegreeInput();
   const projActive = projMode !== "keep";
   // og 与动态投影互斥：projMode 非 keep 时强制 og=false 并置灰
   og.disabled = !isDegree || projActive;
@@ -1203,7 +1217,7 @@ function fillFilenameFieldOptions(names) {
   const cur = sel.value;
   sel.innerHTML = '<option value="">序号</option><option value="FID">FID</option>'
     + [...new Set(names)].map((n) => `<option value="${escAttr(n)}">${escAttr(n)}</option>`).join("");
-  setSelectValue(sel, cur);
+  sel.value = [...sel.options].some((o) => o.value === cur) ? cur : "";
 }
 
 function processImport() {
@@ -1291,7 +1305,13 @@ function autoMatchFields(fieldNames) {
       html += `<option value="${escAttr(fn)}">${escAttr(fn)}</option>`;
     });
     sel.innerHTML = html;
-    setSelectValue(sel, previous);
+    // 旧值在新数据集里不存在时按候选列名重匹配，仍无匹配才回退占位/自动面积
+    let next = previous;
+    if (![...sel.options].some((o) => o.value === next)) {
+      next = (FIELD_MATCH_RULES[key] || []).find((n) => fieldNames.includes(n))
+        || (isArea ? "__area_ha__" : "__placeholder__");
+    }
+    sel.value = next;
   }
   syncSimpleAreaControls();
   // 高级模式开启时同步重建行内映射源下拉（保留仍存在的选中值）
@@ -1711,7 +1731,7 @@ const importTxt = async function () {
 function renderTxtFileList() {
   const fl = $("flT");
   if (!fl) return;
-  fl.innerHTML = txtFiles.map((f, i) => `<div class="fitem"><span class="fn">${ICON_LAYERS} ${f.name}</span><span class="fs">${(f.size / 1024).toFixed(0)}KB</span><button class="fitem-close" data-remove-txt="${i}" title="移除" aria-label="移除该文件">${ICON_X}</button></div>`).join("");
+  fl.innerHTML = txtFiles.map((f, i) => `<div class="fitem"><span class="fn">${ICON_LAYERS} ${escAttr(f.name)}</span><span class="fs">${(f.size / 1024).toFixed(0)}KB</span><button class="fitem-close" data-remove-txt="${i}" title="移除" aria-label="移除该文件">${ICON_X}</button></div>`).join("");
   const tag = $("impTTag");
   if (tag) tag.textContent = txtFiles.length ? `${txtFiles.length} 个文件` : "未导入";
 }
@@ -1735,7 +1755,7 @@ function renderTxtParseLog() {
     : "等待导入 TXT 文件…";
 }
 
-const clearAllFiles = function () { loadedFiles = []; sourceType = null; sourcePath = null; gdbLayers = []; selectedLayers = []; gdbTempSelected = []; window._gdbName = ""; resetProjectionForNewData(); syncMergeOutputOption(); syncOgGate(null); const fl = $("fl"); if (fl) fl.innerHTML = ""; const out = $("out_dir_s"); if (out) out.value = ""; updateProjButton(); QB.clearRows(); try { localStorage.removeItem("tg_flt2"); } catch (e) {} TV.reset(); MV.reset(); toast("已清空", "ok"); };
+const clearAllFiles = function () { loadedFiles = []; sourceType = null; sourcePath = null; gdbLayers = []; selectedLayers = []; gdbTempSelected = []; window._gdbName = ""; resetProjectionForNewData(); syncMergeOutputOption(); syncOgGate(null); const fl = $("fl"); if (fl) fl.innerHTML = ""; const out = $("out_dir_s"); if (out) out.value = ""; updateProjButton(); QB.clearRows(); try { localStorage.removeItem("tg_flt2"); } catch (e) {} TV.reset(); MV.reset(); lastGeoKey = ""; toast("已清空", "ok"); };
 const clearAllFilesTxt = function () { txtFiles = []; const fl = $("flT"); if (fl) fl.innerHTML = ""; const pv = $("pvT"); if (pv) pv.textContent = "等待导入 TXT 文件…"; const out = $("out_dir"); if (out) out.value = ""; toast("已清空", "ok"); };
 
 // ═══ Preview ═══
@@ -1764,14 +1784,23 @@ function resetFilterOnImport() {
   try { localStorage.removeItem("tg_flt2"); } catch (e) {}
   TV.clearSelection();
   TV.applyFromBuilder(QB.getWhere());
+  lastGeoKey = "";
 }
 
 // 属性表/地图的结构化地块数据（全量口径，不吃筛选；预览/导出走 options.plot_filter）
 // seq：调用方的请求序号，响应返回时若已过期则整包丢弃（避免旧数据覆盖新数据）
+let lastGeoKey = "";
 async function refreshPlotGeo(shpPaths, cfg, opt, seq) {
   try {
+    const geoKey = JSON.stringify([
+      shpPaths, sourceType, sourcePath, selectedLayers,
+      opt.ox, opt.oj, opt.on, opt.oo, opt.oc, opt.og, opt.zone_type,
+      opt.proj_mode, opt.proj_zone, opt.proj_no_prefix, opt.point_layout,
+    ]);
+    if (geoKey === lastGeoKey) return;
     const geo = await tauriInvoke("read_plot_table_geo", { shpPaths, sourceType, sourcePath, headerCfg: cfg.h, fieldMapping: cfg.f, options: { ...opt, plot_filter: null }, selectedLayers: sourceType === "gdb" ? selectedLayers : [] });
     if (seq !== previewSeq) return;
+    lastGeoKey = geoKey;
     TV.setData(geo);
     MV.setData(geo);
     // 部备案埋桩来源字段下拉随源字段刷新（保留当前选择）
@@ -1806,6 +1835,12 @@ const up = async function () {
   const opt = getOptions();
   const shpPaths = loadedFiles.map((f) => f.shp_path).filter(Boolean);
   if (!shpPaths.length && !sourcePath) setBbStatus("未导入 SHP/GDB，无法生成界址点预览。", true);
+  if (sourceType === "gdb" && selectedLayers.length === 0) {
+    const pv = $("pv");
+    if (pv) pv.textContent = "请先在左栏选择 GDB 要素类（点击 GDB 行打开选择框）";
+    setBbStatus("GDB 尚未选择要素类，预览/导出不可用。", true);
+    return;
+  }
 
   if (shpPaths.length > 0 || sourcePath) {
     const spin = $('pvSpin');
@@ -1886,7 +1921,9 @@ const runShpToTxt = async function () {
   }
 
   const zoneVal = collectAttrRows().find((r) => r.k.trim() === "带号")?.v.trim() || "";
-  if (!zoneVal || !/^\d+$/.test(zoneVal)) {
+  const opt = getOptions();
+  const outputDegree = opt.proj_mode === "D" || (opt.proj_mode === "keep" && isDegreeInput());
+  if (!outputDegree && (!zoneVal || !/^\d+$/.test(zoneVal))) {
     toast("请填写带号后再输出（中栏「表头 › 属性描述」的「带号」行）", "err");
     focusAttrRow("带号");
     return;
@@ -1900,7 +1937,6 @@ const runShpToTxt = async function () {
   }
 
   const cfg = getConfig();
-  const opt = getOptions();
   const fr = TV.getFilterUids();
   if (fr.error) { toast("筛选条件有误：" + fr.error.message, "err"); return; }
   if (fr.empty) { toast("筛选结果为空，请调整筛选条件", "err"); return; }
@@ -2145,7 +2181,11 @@ function commitPointValueEditor() {
 }
 
 // 导入后刷新自定义字段下拉（保留当前选择）
+let bbFieldsKey = "";
 function bbSetFieldNames(names) {
+  const key = (names || []).join("\u0001");
+  if (key === bbFieldsKey) return;
+  bbFieldsKey = key;
   renderPointRows(collectPointRows());
 }
 const runTxtToShp = async function () {
@@ -2241,6 +2281,7 @@ const sw = function (t) {
   const tab = document.querySelector(`[data-t="${t}"]`);
   if (tab) tab.classList.add("on");
   document.querySelector(".app").setAttribute("data-mode", t);
+  if (t === "s" && window.MV) MV.invalidate();
 };
 
 // 右栏三页签：TXT 预览 / 属性表 / 地图（仅面→TXT 模式）
@@ -2502,6 +2543,14 @@ function restoreOutputMode(group, mode, rowId) {
     if (radio.checked && radio.disabled) { radio.disabled = false; radio.closest(".seg").hidden = false; }
   });
   $(rowId).style.display = mode === "split_by_plot" ? "block" : "none";
+  syncTOutBadge();
+}
+
+function syncTOutBadge() {
+  const b = $("tOutBadge");
+  if (!b) return;
+  const m = document.querySelector('input[name="t_output_mode"]:checked')?.value || "one_to_one";
+  b.textContent = m === "split_by_plot" ? "按地块拆分" : m === "merge_all" ? "全部合并" : "一对一";
 }
 
 function portableSnapshot() {
@@ -3450,7 +3499,7 @@ function initClickBindings() {
     r.addEventListener("change", () => {
       const row = $("t_filenameFieldRow");
       if (row) row.style.display = r.checked && r.value === "split_by_plot" ? "block" : "none";
-      if (r.checked) syncModeSeg("t_output_mode");
+      if (r.checked) { syncModeSeg("t_output_mode"); syncTOutBadge(); }
     });
   });
 
@@ -3468,6 +3517,7 @@ function initClickBindings() {
   syncFilenameRows();
   syncModeSeg("output_mode");
   syncModeSeg("t_output_mode");
+  syncTOutBadge();
   bind("dropZoneTxt", () => importTxt());
   bind("btnClearT", (e) => {
     if (!txtFiles.length) { toast("尚未导入文件", "err"); return; }

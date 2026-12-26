@@ -218,14 +218,7 @@ fn read_layer_catalog_head(dir: &Path, e: &LayerEntry) -> GdbCatalogLayer {
         field_names = fs.fields.iter().map(|f| f.name.clone()).collect();
         field_aliases = field_aliases_of(&fs.fields);
         srs_wkt = schema_srs_wkt(&fs.fields);
-        geometry_type = match fs.flags.geometry_type_code() {
-            1 => "Point".into(),
-            2 => "MultiPoint".into(),
-            3 => "Polyline".into(),
-            4 | 5 => "Polygon".into(),
-            9 => "MultiPatch".into(),
-            _ => String::new(),
-        };
+        geometry_type = geometry_type_from_code(fs.flags.geometry_type_code()).into();
         if let Some(gf) = fs.fields.iter().find_map(|f| f.geometry.as_ref()) {
             extent_xy = Some(gf.extent_xy);
         }
@@ -238,6 +231,18 @@ fn read_layer_catalog_head(dir: &Path, e: &LayerEntry) -> GdbCatalogLayer {
         field_aliases,
         extent_xy,
         srs_wkt,
+    }
+}
+
+/// 表字段区的几何类型码（权威来源，不按首要素点数猜）。
+fn geometry_type_from_code(code: u8) -> &'static str {
+    match code {
+        1 => "Point",
+        2 => "MultiPoint",
+        3 => "Polyline",
+        4 | 5 => "Polygon",
+        9 => "MultiPatch",
+        _ => "",
     }
 }
 
@@ -364,7 +369,14 @@ fn read_gdb_via_library(
                     }
                 }
 
-                let geom_type = infer_geom_type(&features);
+                let catalog_geom = find_entry(&info.name)
+                    .map(|e| read_layer_catalog_head(path, &e).geometry_type)
+                    .unwrap_or_default();
+                let geom_type = if catalog_geom.is_empty() {
+                    infer_geom_type(&features).to_string()
+                } else {
+                    catalog_geom
+                };
 
                 layers.push(GdbLayerInfo {
                     name: info.name.clone(),
@@ -372,7 +384,7 @@ fn read_gdb_via_library(
                     field_aliases,
                     crs_info: layer_crs,
                     num_features: features.len(),
-                    geometry_type: geom_type.to_string(),
+                    geometry_type: geom_type,
                 });
                 all_features.push(features);
                 all_field_names.push(field_names);
@@ -590,7 +602,12 @@ fn read_layer_manual(
         features.push(gdb_feat);
     }
 
-    let geom_type = infer_geom_type(&features);
+    let catalog_geom = geometry_type_from_code(table.field_section.flags.geometry_type_code());
+    let geom_type = if catalog_geom.is_empty() {
+        infer_geom_type(&features)
+    } else {
+        catalog_geom
+    };
 
     let layer_wkt = schema_srs_wkt(&schema.fields);
     let layer_info = GdbLayerInfo {

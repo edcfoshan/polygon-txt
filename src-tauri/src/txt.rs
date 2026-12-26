@@ -145,6 +145,9 @@ pub struct TxtParseResult {
     /// [地块坐标] 后的字段名列表行 `【字段1,...,@】`（高级格式才有，旧格式为空）
     #[serde(default)]
     pub meta_fields: Vec<String>,
+    /// 坐标/环号非法而跳过的行数（不再用 0 或 1 兜底污染几何）
+    #[serde(default)]
+    pub skipped_coords: usize,
 }
 
 /// 解析 TXT 内容
@@ -160,6 +163,7 @@ pub fn parse_txt(text: &str) -> TxtParseResult {
     let mut meta_names: Vec<String> = Vec::new();
     // 模板说明块跨行跳过状态（如「【地块坐标要求：...」到「...。】」）
     let mut desc_block = false;
+    let mut skipped_coords = 0usize;
 
     for line in &lines {
         let trimmed = line.trim();
@@ -299,7 +303,10 @@ pub fn parse_txt(text: &str) -> TxtParseResult {
                     // Various formats: J1,1,Y,X or J1,Y,X or 1,Y,X
                     let (part_index, y_str, x_str) = if parts.len() >= 4 {
                         // J1,1,2582988.976,38383243.971
-                        (parts[1].parse::<u32>().unwrap_or(1), parts[2], parts[3])
+                        match parts[1].parse::<u32>() {
+                            Ok(v) => (v, parts[2], parts[3]),
+                            Err(_) => { skipped_coords += 1; continue; }
+                        }
                     } else if parts.len() >= 3 {
                         // J1,2582988.976,38383243.971 or 1,2582988.976,38383243.971
                         (1, parts[1], parts[2])
@@ -307,8 +314,10 @@ pub fn parse_txt(text: &str) -> TxtParseResult {
                         continue;
                     };
 
-                    let y: f64 = y_str.parse().unwrap_or(0.0);
-                    let x: f64 = x_str.parse().unwrap_or(0.0);
+                    let (Ok(y), Ok(x)) = (y_str.parse::<f64>(), x_str.parse::<f64>()) else {
+                        skipped_coords += 1;
+                        continue;
+                    };
                     plot.coords.push((y, x));
                     if let Some(last) = plot.rings.last_mut() {
                         if last.part_index == part_index {
@@ -343,6 +352,7 @@ pub fn parse_txt(text: &str) -> TxtParseResult {
         attrs,
         plots,
         meta_fields: meta_names,
+        skipped_coords,
     }
 }
 
@@ -462,6 +472,11 @@ pub fn generate_txt(
     generate_txt_ex(project_info, attrs, features, oj, oc, None)
 }
 
+/// TXT 是逗号分列、按行分段的纯文本，属性值里的逗号/换行必须清洗，否则行列错位。
+fn txt_safe(s: &str) -> String {
+    s.replace(',', "，").replace(['\r', '\n'], " ")
+}
+
 /// 输出开关（v4.6）：整段表头 / 每个地块的字段行，可分别整体省略。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TxtOmit {
@@ -552,7 +567,7 @@ pub fn generate_txt_with(
                     if v == crate::convert::COUNT_SENTINEL {
                         let _ = write!(out, "{}", point_count);
                     } else {
-                        out.push_str(v);
+                        out.push_str(&txt_safe(v));
                     }
                 }
                 out.push_str(",@\n");
@@ -561,13 +576,13 @@ pub fn generate_txt_with(
                     out,
                     "{},{},{},{},{},{},{},{},@\n",
                     point_count,
-                    plot.area,
-                    plot.fid,
-                    plot.name,
-                    plot.geom_type,
-                    plot.tfh,
-                    plot.use_field,
-                    plot.dlbm,
+                    txt_safe(&plot.area),
+                    txt_safe(&plot.fid),
+                    txt_safe(&plot.name),
+                    txt_safe(&plot.geom_type),
+                    txt_safe(&plot.tfh),
+                    txt_safe(&plot.use_field),
+                    txt_safe(&plot.dlbm),
                 );
             }
         }
@@ -610,14 +625,14 @@ pub fn generate_txt_with(
                         let _ = write!(out, "{:.*}", decimals as usize, *x);
                     }
                     "distance" => out.push_str(&format_distance(d, spec, col)),
-                    "stake" => out.push_str(&plot.stake),
+                    "stake" => out.push_str(&txt_safe(&plot.stake)),
                     "field" => out.push_str(
-                        plot.custom_values
+                        &txt_safe(plot.custom_values
                             .get(&col.source)
                             .map(|s| s.as_str())
-                            .unwrap_or(""),
+                            .unwrap_or("")),
                     ),
-                    "fixed" => out.push_str(&col.value),
+                    "fixed" => out.push_str(&txt_safe(&col.value)),
                     _ => {}
                 }
             }

@@ -27,9 +27,18 @@ function tokenize(src) {
     if (ch === "'" || ch === '"') {
       const quote = ch;
       let j = i + 1;
-      while (j < src.length && src[j] !== quote) j++;
+      let val = '';
+      while (j < src.length && src[j] !== quote) {
+        if (src[j] === '\\' && (src[j + 1] === quote || src[j + 1] === '\\')) {
+          val += src[j + 1];
+          j += 2;
+        } else {
+          val += src[j];
+          j++;
+        }
+      }
       if (j >= src.length) throw { pos: i, message: '字符串缺少收尾引号' };
-      toks.push({ t: 'str', v: src.slice(i + 1, j), pos: i });
+      toks.push({ t: 'str', v: val, pos: i });
       i = j + 1;
       continue;
     }
@@ -213,12 +222,13 @@ function evalRow(ast, row) {
 // 值/字段名的文本化（构建器生成 WHERE 用，与解析器约定一致）
 export function quoteToken(v) {
   const s = String(v);
-  if (/^-?\d+(\.\d+)?$/.test(s)) return s;
-  return `'${s.replace(/'/g, '')}'`;
+  // 一律按字符串引用：保留前导零、长编号和引号，数值比较由 cmpValues 自行转数
+  return `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 }
 
 export function quoteField(name) {
-  return /^[^()\s,=<>!]+$/.test(name) ? name : `"${name}"`;
+  if (/^[^()\s,=<>!]+$/.test(name)) return name;
+  return `"${String(name).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
 export const FP = { parse, fieldNames, evalRow, quoteField, quoteToken };

@@ -357,7 +357,7 @@ pub fn shp_to_txt_preview(
         selected_layers,
     )?;
     apply_plot_filter_to_sources(&mut sources, options)?;
-    let header_for_txt = apply_dynamic_projection_to_sources(&mut sources, header_cfg, options)?;
+    let header_for_txt = apply_dynamic_projection_to_sources_with_mapping(&mut sources, header_cfg, options, Some(field_mapping))?;
     let plots: Vec<txt::PlotData> = sources
         .iter()
         .flat_map(|s| s.plots.iter().map(|p| p.plot.clone()))
@@ -400,6 +400,15 @@ pub fn apply_dynamic_projection_to_sources(
     sources: &mut Vec<ImportSource>,
     header: &HeaderConfig,
     options: &ShpToTxtOptions,
+) -> Result<HeaderConfig, String> {
+    apply_dynamic_projection_to_sources_with_mapping(sources, header, options, None)
+}
+
+pub fn apply_dynamic_projection_to_sources_with_mapping(
+    sources: &mut Vec<ImportSource>,
+    header: &HeaderConfig,
+    options: &ShpToTxtOptions,
+    field_mapping: Option<&FieldMapping>,
 ) -> Result<HeaderConfig, String> {
     if options.proj_mode.is_empty() || options.proj_mode == "keep" {
         // 前缀与投影正交：keep 下 proj_zone 有值时仍单独调整带号前缀。
@@ -458,6 +467,12 @@ pub fn apply_dynamic_projection_to_sources(
         src_zone,
         &header.attr("坐标系"),
     );
+    // 自动面积必须按投影后的平面坐标重算（A/B 输入经纬度时原值是平方度）
+    if mode != "D" {
+        if let Some(fm) = field_mapping {
+            recompute_auto_areas(sources, fm);
+        }
+    }
     Ok(new_header)
 }
 
@@ -622,7 +637,7 @@ pub fn convert_shp_to_txt(
     )?;
 
     // Task 6 完整化：动态投影（mutates sources + returns updated header）
-    let header_for_convert = apply_dynamic_projection_to_sources(&mut sources, header_cfg, options)?;
+    let header_for_convert = apply_dynamic_projection_to_sources_with_mapping(&mut sources, header_cfg, options, Some(field_mapping))?;
 
     // 地块级筛选（与预览同一 uid 口径）：在 output_mode 分发前过滤，三种模式天然覆盖
     apply_plot_filter_to_sources(&mut sources, options)?;
@@ -938,9 +953,12 @@ fn convert_split_by_plot(
     let mut subdir_count = 0usize;
     let mut fallback_count = 0usize; // 源未找到所选字段、用序号命名的源数
     let mut conflict_count = 0usize; // 文件名冲突次数
+    let mut used_dirs: HashMap<String, usize> = HashMap::new();
 
     for src in &sources {
-        let subdir = output_dir.join(&src.stem);
+        // 不同目录下的同名 SHP（如 dirA/parcels.shp、dirB/parcels.shp）不能共用一个子目录
+        let (dir_stem, _) = allocate_unique_name(&src.stem, &mut used_dirs);
+        let subdir = output_dir.join(&dir_stem);
         crate::output::create_dir_all(&subdir)
             .map_err(|e| format!("创建子目录失败: {}", e))?;
         subdir_count += 1;
@@ -1059,9 +1077,16 @@ fn allocate_unique_name(base: &str, used: &mut HashMap<String, usize>) -> (Strin
         used.insert(base.clone(), 1);
         return (base, false);
     }
-    let count = used.get_mut(&base).unwrap();
-    *count += 1;
-    (format!("{}_{}", base, count), true)
+    let mut count = used.get(&base).copied().unwrap_or(1);
+    loop {
+        count += 1;
+        let candidate = format!("{}_{}", base, count);
+        if !used.contains_key(&candidate) {
+            used.insert(base, count);
+            used.insert(candidate.clone(), 1);
+            return (candidate, true);
+        }
+    }
 }
 
 /// 清理文件名中的非法字符（Windows: / \ : * ? " < > |），用 _ 替换
@@ -1113,6 +1138,9 @@ fn txt_to_shp_one_to_one(
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "output".to_string());
+        if parsed.skipped_coords > 0 {
+            warnings.push(format!("{}：跳过 {} 行非法坐标/环号", stem, parsed.skipped_coords));
+        }
 
         // 带号优先级：TXT 声明 > 坐标前缀推断 > 无（跳过）。
         // 37 带东侧点的东坐标会溢出到下一百万块（x=38_057_383 = 37_500_000+557_383），
@@ -1146,7 +1174,7 @@ fn txt_to_shp_one_to_one(
                 &final_name,
                 &geometries,
                 &attributes,
-                &header_cfg.attr("坐标系"),
+                &txt_crs(&parsed, header_cfg),
                 &normalized_band_str(parsed.attrs.get("几度分带").map(|s| s.as_str()), &header_cfg.attr("几度分带")),
                 &final_zone,
             )?;
@@ -1185,6 +1213,7 @@ fn txt_to_shp_split_by_plot(
     let mut conflict_count = 0usize; // 文件名冲突次数
     let mut skipped_count = 0usize; // 无法确定带号而跳过的 TXT 数
     let mut warnings: Vec<String> = Vec::new();
+    let mut used_dirs: HashMap<String, usize> = HashMap::new();
 
     for txt_path in txt_paths {
         let text = txt::read_text_file(txt_path)?;
@@ -1193,6 +1222,9 @@ fn txt_to_shp_split_by_plot(
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "output".to_string());
+        if parsed.skipped_coords > 0 {
+            warnings.push(format!("{}：跳过 {} 行非法坐标/环号", txt_stem, parsed.skipped_coords));
+        }
 
         // 带号判定：TXT 声明 > 坐标前缀推断 > 表单值（37 带东侧溢出时前缀≠带号，声明权威）
         let extracted = extract_zone_from_coords(&parsed.plots);
@@ -1211,7 +1243,8 @@ fn txt_to_shp_split_by_plot(
             }
         };
 
-        let subdir = output_dir.join(&txt_stem);
+        let (dir_stem, _) = allocate_unique_name(&txt_stem, &mut used_dirs);
+        let subdir = output_dir.join(&dir_stem);
         crate::output::create_dir_all(&subdir)
             .map_err(|e| format!("创建子目录失败: {}", e))?;
         subdir_count += 1;
@@ -1250,7 +1283,7 @@ fn txt_to_shp_split_by_plot(
                 &final_name,
                 &geometries,
                 &attributes,
-                &header_cfg.attr("坐标系"),
+                &txt_crs(&parsed, header_cfg),
                 &normalized_band_str(parsed.attrs.get("几度分带").map(|s| s.as_str()), &header_cfg.attr("几度分带")),
                 &final_zone,
             )?;
@@ -1293,11 +1326,29 @@ fn txt_to_shp_merge_all(
     // 逐文件确定带号（声明 > 提取 > 表单），检测冲突：merge_all 要求所有 TXT 带号一致
     let mut zones: Vec<Option<i32>> = Vec::new();
     let mut first_band: Option<String> = None;
+    let mut first_crs: Option<String> = None;
     for txt_path in txt_paths {
         let text = txt::read_text_file(txt_path)?;
         let parsed = txt::parse_txt(&text);
         if first_band.is_none() {
             first_band = parsed.attrs.get("几度分带").cloned();
+        }
+        let declared_crs = parsed
+            .attrs
+            .get("坐标系")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if let Some(c) = declared_crs {
+            if let Some(prev) = &first_crs {
+                if prev != &c {
+                    return Err(format!(
+                        "合并失败：各 TXT 坐标系不一致（{}/{}），无法合并为同一 PRJ，请先统一坐标系",
+                        prev, c
+                    ));
+                }
+            } else {
+                first_crs = Some(c);
+            }
         }
         let extracted = extract_zone_from_coords(&parsed.plots);
         let declared_zone = parsed
@@ -1339,6 +1390,13 @@ fn txt_to_shp_merge_all(
     for txt_path in txt_paths {
         let text = txt::read_text_file(txt_path)?;
         let parsed = txt::parse_txt(&text);
+        if parsed.skipped_coords > 0 {
+            warnings.push(format!(
+                "{}：跳过 {} 行非法坐标/环号",
+                txt_path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+                parsed.skipped_coords
+            ));
+        }
         // 矛盾检测（merge 模式下带号已统一，仅记录矛盾提示）
         if let Some(z) = extract_zone_from_coords(&parsed.plots) {
             if let Some(d) = parsed.attrs.get("带号") {
@@ -1369,7 +1427,7 @@ fn txt_to_shp_merge_all(
             &filename,
             &all_geometries,
             &all_attributes,
-            &header_cfg.attr("坐标系"),
+            first_crs.as_deref().unwrap_or(&header_cfg.attr("坐标系")),
             &normalized_band_str(first_band.as_deref(), &header_cfg.attr("几度分带")),
             &final_zone,
         )?;
@@ -1521,8 +1579,6 @@ fn gdb_to_sources(
 ) -> Result<Vec<ImportSource>, String> {
     let gdb_stem = info.name.clone();
     let mut sources = Vec::new();
-    // GDB 的 ellipsoid 默认 CGCS2000，is_geodetic 纯靠坐标采样判定
-    let ellipsoid = projection::Ellipsoid::CGCS2000;
     let empty_crs: HashMap<String, String> = HashMap::new();
     // srs_wkt（首面状图层几何字段坐标系）解析成 crs_info，供地图视图逐源推带号
     let gdb_crs_info: HashMap<String, String> = info
@@ -1535,6 +1591,15 @@ fn gdb_to_sources(
         let layer_info = info.layers.get(layer_idx);
         let layer_name = layer_info.map(|l| l.name.as_str()).unwrap_or("");
         let geom_type = layer_info.map(|l| l.geometry_type.as_str()).unwrap_or("");
+        // 本图层自身 CRS（多图层可能各不相同），权威带号与椭球都从本层取
+        let layer_crs: HashMap<String, String> = layer_info
+            .map(|li| li.crs_info.clone())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| gdb_crs_info.clone());
+        let ellipsoid = layer_crs
+            .get("c")
+            .and_then(|n| projection::Ellipsoid::from_crs_name(n))
+            .unwrap_or(projection::Ellipsoid::CGCS2000);
 
         // 仅处理面状图层（导入时已过滤，这里兜底防止漏网）
         if !is_polygon_geometry_type(geom_type) {
@@ -1607,11 +1672,6 @@ fn gdb_to_sources(
             }
         }
         let field_names = layer_info.map(|li| li.field_names.clone()).unwrap_or_default();
-        // 本图层自身 CRS（多图层可能各不相同），权威带号从本层取
-        let layer_crs: HashMap<String, String> = layer_info
-            .map(|li| li.crs_info.clone())
-            .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| gdb_crs_info.clone());
         // GDB 层按 OBJECTID 升序排序（属性表展示顺序 = 导出顺序），重排序号保持口径一致
         plots.sort_by(|a, b| {
             let ka = a.attributes.get("OBJECTID").and_then(|v| v.trim().parse::<i64>().ok());
@@ -1882,10 +1942,49 @@ fn automatic_area_factor(source: &str) -> Option<f64> {
 }
 
 fn format_automatic_area(source: &str, decimals: Option<u32>, surface: &SurfaceGeometry) -> String {
+    format_area_value(source, decimals, calculate_area_from_surface(surface) * automatic_area_factor(source).unwrap_or(1.0))
+}
+
+fn format_area_value(source: &str, decimals: Option<u32>, value: f64) -> String {
     let decimals = decimals.unwrap_or(if source == "__area_sqm__" { 2 } else { 4 }).min(6);
-    let value = calculate_area_from_surface(surface) * automatic_area_factor(source).unwrap_or(1.0);
     let scale = 10_f64.powi(decimals as i32);
     format!("{:.*}", decimals as usize, (value * scale).round() / scale)
+}
+
+/// 投影后的净面积（外环减孔）：环按 (Y,X) 或 (X,Y) 存储只影响符号，取绝对值即可。
+fn plot_area_from_rings(plot: &txt::PlotData) -> f64 {
+    let sum: f64 = plot
+        .rings
+        .iter()
+        .map(|ring| crate::geometry::signed_area(&ring.coords))
+        .sum();
+    sum.abs()
+}
+
+/// 动态投影后重算自动面积列；源字段直接映射的面积不动。
+fn recompute_auto_areas(sources: &mut [ImportSource], field_mapping: &FieldMapping) {
+    for src in sources.iter_mut() {
+        for pws in src.plots.iter_mut() {
+            let area = plot_area_from_rings(&pws.plot);
+            if !field_mapping.columns.is_empty() {
+                for (col, (_, val)) in field_mapping.columns.iter().zip(pws.plot.fields.iter_mut()) {
+                    if let Some(factor) = automatic_area_factor(&col.source) {
+                        *val = format_area_value(&col.source, col.area_decimals, area * factor);
+                    }
+                }
+                if let Some((_, v)) = pws
+                    .plot
+                    .fields
+                    .iter()
+                    .find(|(n, _)| n == "图斑面积" || n == "地块面积")
+                {
+                    pws.plot.area = v.clone();
+                }
+            } else if let Some(factor) = automatic_area_factor(&field_mapping.area) {
+                pws.plot.area = format_area_value(&field_mapping.area, field_mapping.area_decimals, area * factor);
+            }
+        }
+    }
 }
 
 /// 解析面积值（SHP 版，含自动计算）
@@ -1979,6 +2078,16 @@ fn normalized_band_str(txt_band: Option<&str>, header_band: &str) -> String {
     }
     let n = norm(header_band);
     if n.is_empty() { "3".to_string() } else { n }
+}
+
+/// TXT 自带的坐标系声明优先于表单表头（与带号判定口径一致）。
+fn txt_crs(parsed: &txt::TxtParseResult, header_cfg: &HeaderConfig) -> String {
+    parsed
+        .attrs
+        .get("坐标系")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| header_cfg.attr("坐标系"))
 }
 
 /// TXT→SHP 带号判定：TXT 声明 > 坐标前缀推断 > 表单值 > None（跳过）。
@@ -2119,5 +2228,3 @@ mod tests {
         assert_eq!(extract_zone_from_coords(&[p]), Some(38));
     }
 }
-
-
